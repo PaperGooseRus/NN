@@ -27,11 +27,11 @@ static double predicted(const Model *m, int i, const Sample *s)
     return component(&m->a, i, s->x) + component(&m->k, i, s->z);
 }
 
-void simulate(Scenario mode, bool probe, Sample trace[STEPS])
+static void stimulate(Scenario mode, bool probe, Sample trace[STEPS], int step)
 {
-    double state[CHANNELS] = {0.1, -0.2};
+    const double initial[CHANNELS] = {0.1, -0.2};
+    const double *state = step ? trace[step-1].next : initial;
     Model model = model_for(mode);
-    for (int step = 0; step < STEPS; ++step) {
         Sample *s = &trace[step];
         double received[CHANNELS];
         s->has_probe = probe;
@@ -45,10 +45,13 @@ void simulate(Scenario mode, bool probe, Sample trace[STEPS])
             s->x[i] = state[i];
         }
         for (int i = 0; i < CHANNELS; ++i) {
-            state[i] = predicted(&model, i, s);
-            s->next[i] = state[i];
+            s->next[i] = predicted(&model, i, s);
         }
-    }
+}
+
+void simulate(Scenario mode, bool probe, Sample trace[STEPS])
+{
+    for (int i = 0; i < STEPS; ++i) stimulate(mode, probe, trace, i);
 }
 
 Residuals measure(const Sample trace[STEPS])
@@ -104,6 +107,43 @@ double score(double d)
     double inputs[FEATURES] = {d, 0, 0}, hidden[HIDDEN], outputs[FEATURES];
     evaluate_network(inputs, hidden, outputs);
     return outputs[0];
+}
+
+const char *const check_names[CHECKS] = {"H · передача","S · назначение в ПО","K · аппаратный отклик","Сквозная · задание и выход ПО"};
+const char *const verdict_names[] = {"Ожидает", "Пройдена", "Не пройдена", "Недостаточно данных"};
+
+void reset_run(Run *run, Scenario scenario, bool probe)
+{
+    *run = (Run){.scenario = scenario, .probe = probe, .residuals = {NAN,NAN,NAN,NAN}};
+}
+
+void advance_run(Run *run)
+{
+    if (run->completed >= PROGRAM_STEPS) return;
+    if (run->completed < STEPS) {
+        stimulate(run->scenario, run->probe, run->trace, run->completed);
+    } else {
+        Residuals measured = measure(run->trace);
+        int index = run->completed - STEPS;
+        double values[] = {measured.physical, measured.software, measured.response, measured.end_to_end};
+        double *record[] = {&run->residuals.physical, &run->residuals.software,
+                            &run->residuals.response, &run->residuals.end_to_end};
+        *record[index] = values[index];
+        double result = score(values[index]);
+        run->checks[index] = result == 0 ? PASSED : result == 1 ? FAILED : INCONCLUSIVE;
+    }
+    ++run->completed;
+}
+
+Verdict program_verdict(const Run *run)
+{
+    if (run->completed < PROGRAM_STEPS) return WAITING;
+    Verdict result = PASSED;
+    for (int i = 0; i < CHECKS; ++i) {
+        if (run->checks[i] == FAILED) return FAILED;
+        if (run->checks[i] == INCONCLUSIVE) result = INCONCLUSIVE;
+    }
+    return result;
 }
 
 void explain(const Sample trace[STEPS], Residuals r, ReportLine emit, void *ctx)

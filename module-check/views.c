@@ -84,7 +84,7 @@ GtkWidget *network_view(Residuals r)
     evaluate_network(d, hidden, y);
     const char *roles[] = {"H · передача","S · ПО","K · отклик"};
     caption(box, "Сеть 3 → 6 → 3 с заданными весами. Вход — максимальная невязка за два шага. "
-            "Прочерк означает, что для этой ветви нет измерения.");
+            "Прочерк означает, что проверка ещё не выполнена или нет измерения.");
     const char *io[] = {"Граница","Вход d","Выход y"};
     GtkGrid *g = table(box, io, 3);
     for (int j = 0; j < FEATURES; ++j) {
@@ -134,7 +134,6 @@ static void draw_graph(GtkDrawingArea *area, cairo_t *cr, int width, int height,
     graph_text(cr, 14, 10, "Измерения · шаг 1 / шаг 2", true);
     graph_text(cr, 460, 10, "Проверки за оба шага", true);
     const char *signals[] = {"u · задание","v · приёмник","z · выход ПО","x · до воздействия","x′ · после воздействия"};
-    const char *checks[] = {"H · передача","S · назначение в ПО","K · аппаратный отклик","Сквозная · задание и выход ПО"};
     const int edges[][2] = {{0,0},{1,0},{1,1},{2,1},{2,2},{3,2},{4,2},{0,3},{2,3}};
     for (size_t i = 0; i < G_N_ELEMENTS(edges); ++i) {
         int from = edges[i][0], to = edges[i][1];
@@ -154,7 +153,9 @@ static void draw_graph(GtkDrawingArea *area, cairo_t *cr, int width, int height,
         char text[96];
         const Sample *a = &run->trace[0], *b = &run->trace[1];
         const double *p[] = {a->u,a->v,a->z,a->x,a->next}, *q[] = {b->u,b->v,b->z,b->x,b->next};
-        if (i == 1 && !a->has_probe) g_strlcpy(text,"нет измерения",sizeof text);
+        if (run->completed == 0) g_strlcpy(text,"ожидается воздействие",sizeof text);
+        else if (i == 1 && !a->has_probe) g_strlcpy(text,"нет измерения",sizeof text);
+        else if (run->completed == 1) snprintf(text,sizeof text,"(%.4g; %.4g) / —",p[i][0],p[i][1]);
         else snprintf(text,sizeof text,"(%.4g; %.4g) / (%.4g; %.4g)",p[i][0],p[i][1],q[i][0],q[i][1]);
         graph_text(cr,19,top+25,text,false);
     }
@@ -163,14 +164,16 @@ static void draw_graph(GtkDrawingArea *area, cairo_t *cr, int width, int height,
     for (int i = 0; i < 4; ++i) {
         int top = 45+85*i;
         double value = values[i];
-        if (isnan(value)) cairo_set_source_rgb(cr,0.89,0.89,0.89);
-        else if (score(value)>0) cairo_set_source_rgb(cr,1.0,0.84,0.75);
+        Verdict verdict = run->checks[i];
+        if (verdict == WAITING) cairo_set_source_rgb(cr,0.88,0.90,0.92);
+        else if (verdict == INCONCLUSIVE) cairo_set_source_rgb(cr,1.0,0.92,0.72);
+        else if (verdict == FAILED) cairo_set_source_rgb(cr,1.0,0.80,0.77);
         else cairo_set_source_rgb(cr,0.81,0.94,0.87);
         cairo_rectangle(cr,455,top,270,50); cairo_fill(cr);
-        graph_text(cr,462,top+3,checks[i],true);
+        graph_text(cr,462,top+3,check_names[i],true);
         char text[96];
-        if (isnan(value)) g_strlcpy(text,"Недостаточно данных",sizeof text);
-        else snprintf(text,sizeof text,"%s · невязка %.4g",score(value)>0 ? "Отклонение" : "В допуске",value);
+        if (isnan(value)) g_strlcpy(text,verdict_names[verdict],sizeof text);
+        else snprintf(text,sizeof text,"%s · невязка %.4g",verdict_names[verdict],value);
         graph_text(cr,462,top+25,text,false);
     }
 }

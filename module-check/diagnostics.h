@@ -20,6 +20,21 @@ typedef struct {
     double physical, software, response, end_to_end;
 } Residuals;
 
+enum { CHECKS = 4, PROGRAM_STEPS = STEPS + CHECKS };
+typedef enum { WAITING, PASSED, FAILED, INCONCLUSIVE } Verdict;
+typedef struct {
+    Scenario scenario;
+    bool probe;
+    int completed;
+    Sample trace[STEPS];
+    Residuals residuals;
+    Verdict checks[CHECKS];
+} Run;
+extern const char *const check_names[CHECKS], *const verdict_names[4];
+void reset_run(Run *run, Scenario scenario, bool probe);
+void advance_run(Run *run);
+Verdict program_verdict(const Run *run);
+
 void simulate(Scenario mode, bool probe, Sample trace[STEPS]);
 Residuals measure(const Sample trace[STEPS]);
 double score(double residual);
